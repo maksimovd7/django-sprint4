@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib.auth.models import Group
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import Category, Location, Post, User
+from .models import Category, Comment, Location, Post, User
 
 admin.site.unregister(User)
 
@@ -67,6 +67,13 @@ class LocationAdmin(admin.ModelAdmin):
     empty_value_display = '-пусто-'
 
 
+@admin.register(Comment)
+class CommentAdmin(admin.ModelAdmin):
+    list_display = ('id', 'post', 'author', 'text', 'created_at')
+    search_fields = ('text', 'author__username', 'post__title')
+    list_filter = ('created_at',)
+
+
 # Можно лучше:
 # Так же можно рассказать, как убрать раздел групп, из админки,
 # нужно импортировать её и выполнить следующий код:
@@ -76,4 +83,4 @@ admin.site.unregister(Group)
 # Можно написать полноценные классы ModelAdmin.
 
 # Надо исправить:
-# Все (Category, Location, Post) модели должны быть зарегистрированы.
+# Все (Category, Location, Post, Comment) модели должны быть зарегистрированы.

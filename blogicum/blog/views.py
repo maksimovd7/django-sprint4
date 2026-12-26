@@ -1,6 +1,6 @@
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Count, Q
+from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.timezone import now
 from django.views.decorators.http import require_http_methods, require_POST
@@ -11,33 +11,27 @@ from .forms import CommentForm, PostForm, ProfileForm
 from .models import Category, Comment, Post, User
 
 
-def public_posts_filter():
-    return Q(
-        is_published=True,
-        pub_date__lte=now(),
-        category__is_published=True,
-    )
-
-
-def paginate_posts(request, posts):
-    posts = (
+def get_posts(posts, only_published=True):
+    """Filter posts by visibility and add comment counts."""
+    if only_published:
+        posts = posts.filter(
+            is_published=True,
+            pub_date__lte=now(),
+            category__is_published=True,
+        )
+    return (
         posts.select_related('author', 'category', 'location')
         .annotate(comment_count=Count('comments'))
         .order_by(*Post._meta.ordering)
     )
+
+
+def paginate_posts(request, posts):
     return Paginator(posts, POSTS_BY_PAGE).get_page(request.GET.get('page'))
 
 
-def get_visible_post(request, post_id):
-    posts = Post.objects.select_related('author', 'category', 'location')
-    visibility = public_posts_filter()
-    if request.user.is_authenticated:
-        visibility |= Q(author=request.user)
-    return get_object_or_404(posts.filter(visibility), pk=post_id)
-
-
 def index(request):
-    posts = Post.objects.filter(public_posts_filter())
+    posts = get_posts(Post.objects.all())
     return render(request, 'blog/index.html', {
         'page_obj': paginate_posts(request, posts),
     })
@@ -47,7 +41,7 @@ def category_posts(request, category_slug):
     category = get_object_or_404(
         Category, slug=category_slug, is_published=True,
     )
-    posts = category.posts.filter(public_posts_filter())
+    posts = get_posts(category.posts.all())
     return render(request, 'blog/category.html', {
         'page_obj': paginate_posts(request, posts),
         'category': category,
@@ -56,9 +50,10 @@ def category_posts(request, category_slug):
 
 def profile(request, username):
     profile_user = get_object_or_404(User, username=username)
-    posts = profile_user.posts.all()
-    if request.user != profile_user:
-        posts = posts.filter(public_posts_filter())
+    posts = get_posts(
+        profile_user.posts.all(),
+        only_published=request.user != profile_user,
+    )
     return render(request, 'blog/profile.html', {
         'profile': profile_user,
         'page_obj': paginate_posts(request, posts),
@@ -86,15 +81,19 @@ def render_post_detail(request, post, form):
 
 
 def post_detail(request, post_id):
-    post = get_visible_post(request, post_id)
+    posts = Post.objects.all()
+    post = get_object_or_404(
+        get_posts(posts, only_published=False), pk=post_id,
+    )
+    if request.user != post.author:
+        post = get_object_or_404(get_posts(posts), pk=post_id)
     return render_post_detail(request, post, CommentForm())
 
 
 @login_required
 @require_http_methods(['GET', 'POST'])
 def create_post(request):
-    data = request.POST if request.method == 'POST' else None
-    form = PostForm(data, request.FILES if data is not None else None)
+    form = PostForm(request.POST or None, request.FILES or None)
     if form.is_valid():
         form.instance.author = request.user
         form.save()
@@ -102,14 +101,15 @@ def create_post(request):
     return render(request, 'blog/create.html', {'form': form})
 
 
+@login_required
 @require_http_methods(['GET', 'POST'])
 def edit_post(request, post_id):
     post = get_object_or_404(Post, pk=post_id)
     if request.user != post.author:
         return redirect('blog:post_detail', post_id=post_id)
-    data = request.POST if request.method == 'POST' else None
-    files = request.FILES if data is not None else None
-    form = PostForm(data, files, instance=post)
+    form = PostForm(
+        request.POST or None, request.FILES or None, instance=post,
+    )
     if form.is_valid():
         form.save(commit=False).save(update_fields=form.changed_data)
         return redirect('blog:post_detail', post_id=post_id)
@@ -133,7 +133,12 @@ def delete_post(request, post_id):
 @login_required
 @require_POST
 def add_comment(request, post_id):
-    post = get_visible_post(request, post_id)
+    posts = Post.objects.all()
+    post = get_object_or_404(
+        get_posts(posts, only_published=False), pk=post_id,
+    )
+    if request.user != post.author:
+        post = get_object_or_404(get_posts(posts), pk=post_id)
     form = CommentForm(request.POST)
     if form.is_valid():
         form.instance.author = request.user
